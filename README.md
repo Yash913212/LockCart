@@ -1,66 +1,88 @@
-# Concurrency Control Demo: Pessimistic vs Optimistic Locking
+# Inventory Management Concurrency Demo
 
-Hey there! 👋 This project is a hands-on demonstration of how to handle database concurrency using two different strategies: **Pessimistic Locking** and **Optimistic Locking**. 
+This project demonstrates two different database concurrency control strategies: **Pessimistic Locking** and **Optimistic Locking**. 
 
-It simulates an inventory management system (like an e-commerce checkout) where multiple users might try to buy the same product at the exact same time. The goal is to prevent race conditions and ensure our database stock never goes negative.
-
-I built this using **Node.js, Express, and PostgreSQL**, and the whole thing is containerized with Docker so it's super easy to spin up.
+It simulates an e-commerce inventory system handling concurrent order requests to prevent race conditions and negative stock.
 
 ## Prerequisites
-Before you start, just make sure you have:
-- Docker and Docker Compose installed on your machine.
+- Docker
+- Docker Compose
 
-## Getting Started
-It's pretty simple to get this running:
+## Quick Start
+1. Create a `.env` file based on the example:
+   ```bash
+   cp .env.example .env
+   ```
+2. Start the application along with the PostgreSQL database:
+   ```bash
+   docker-compose up --build -d
+   ```
+   *The database will automatically seed with initial product data.*
 
-1. Clone setup: `git clone <your-repo-link>`
-2. The `.env.example` file has all the config you need. The default `docker-compose.yml` is already set up to work out of the box, so you don't even need to copy it unless you want to change the ports.
-3. Fire up the application:
-
-```bash
-docker-compose up --build
-```
-
-Docker will start the PostgreSQL database first, run the seed scripts to populate our initial products, and then start the Node.js API server on port `8080`.
+3. The API will be available at `http://localhost:8080`.
 
 ## API Endpoints
 
-Here are the main endpoints you can hit:
+### 1. Reset Inventory
+Resets the database products to their original seed state.
+- **Endpoint:** `POST /api/products/reset`
 
-- `POST /api/products/reset`: Resets the inventory back to its starting state (e.g., Product 1 gets 100 stock back). Great for running tests multiple times!
-- `GET /api/products/:id`: Check the current stock and version of a specific product.
-- `GET /api/orders/stats`: See how many orders were successful, failed due to out-of-stock, or failed due to conflicts.
+### 2. View Product
+Retrieves the current stock and version of a specific product.
+- **Endpoint:** `GET /api/products/{id}`
 
-**The Locking Endpoints:**
-- `POST /api/orders/pessimistic`: This endpoint uses PostgreSQL's `SELECT ... FOR UPDATE` to completely lock the product row until the transaction finishes. It's safe but can slow things down under heavy load.
-- `POST /api/orders/optimistic`: This one doesn't lock anything upfront. Instead, it checks the product's `version`. If another transaction sneakily updated the product while this one was working, it catches the version mismatch, backs off for a few milliseconds, and tries again (up to 3 times!).
+### 3. Orders Statistics
+Returns statistics on all processed orders (successes, out of stock, and conflicts).
+- **Endpoint:** `GET /api/orders/stats`
 
-*The request body for both order endpoints looks like this:*
-`{ "productId": 1, "quantity": 10, "userId": "user-123" }`
+### 4. Create Order (Pessimistic Locking)
+Places an order using `SELECT ... FOR UPDATE` to lock the row in the database until the transaction completes. This guarantees data integrity at the cost of potential sequential delays.
+- **Endpoint:** `POST /api/orders/pessimistic`
+- **Request Body:**
+  ```json
+  {
+    "productId": 1,
+    "quantity": 10,
+    "userId": "user-pessimistic"
+  }
+  ```
 
-## Testing the Concurrency
-To actually see the locking in action, I've included a shell script that fires off 20 requests at the exact same time. 
+### 5. Create Order (Optimistic Locking)
+Places an order by checking the product's `version`. If the version has changed since being read, the transaction aborts and retries with an exponential backoff.
+- **Endpoint:** `POST /api/orders/optimistic`
+- **Request Body:**
+  ```json
+  {
+    "productId": 1,
+    "quantity": 10,
+    "userId": "user-optimistic"
+  }
+  ```
 
-First, try the optimistic approach:
+## Concurrency Testing
+
+Test scripts are provided in the repository root to simulate high concurrency.
+
+**Test Optimistic Locking:**
 ```bash
 ./concurrent-test.sh optimistic
 ```
-If you watch your Docker logs, you'll actually see the app catching the collisions and retrying! `Version conflict detected for order by user4. Retrying in 100ms...`
+*This sends 20 simultaneous requests. The application will manage conflicts by retrying transactions.*
 
-Then, try the pessimistic approach:
+**Test Pessimistic Locking:**
 ```bash
 ./concurrent-test.sh pessimistic
 ```
-You won't see any retries here because the database is handling a clean, single-file line for updates.
+*This sends 20 simultaneous requests. The database manages queueing transactions securely via row locks.*
 
-*Don't forget to check `http://localhost:8080/api/orders/stats` after your tests to see the results!*
-
-## Monitoring Database Locks
-Want to literally see the database locking the rows during the pessimistic test? Open a new terminal and run:
-
+**Monitor Active Database Locks:**
+Open a separate terminal and run this script to watch active locks inside PostgreSQL:
 ```bash
 ./monitor-locks.sh
 ```
-This script continuously queries Postgres's internal system tables so you can spy on the active locks.
 
-Enjoy exploring the tricky world of database concurrency! 🚀
+## Shutdown
+To stop the application and clean up containers:
+```bash
+docker-compose down
+```
